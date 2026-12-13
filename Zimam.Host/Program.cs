@@ -97,12 +97,32 @@ static class Program
         form.Controls.Add(webView);
         form.Load += async (_, _) =>
         {
-            await webView.EnsureCoreWebView2Async();
+            try
+            {
+                await webView.EnsureCoreWebView2Async();
+                webView.Source = new Uri("http://localhost:5000");
+            }
+            catch
+            {
+                webView.Visible = false;
+                var lbl = new Label
+                {
+                    Text = "Zimam Server is running on http://localhost:5000\n(WebView2 Runtime not installed — opened in web browser)",
+                    ForeColor = Color.FromArgb(0, 245, 212),
+                    Font = new Font("Segoe UI", 12, FontStyle.Bold),
+                    AutoSize = false,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Dock = DockStyle.Fill
+                };
+                form.Controls.Add(lbl);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("http://localhost:5000") { UseShellExecute = true });
+            }
             webView.CoreWebView2.Navigate("http://localhost:5000/index.html");
         };
 
         Application.Run(form);
     }
 }
+
 
 

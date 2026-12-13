@@ -66,7 +66,6 @@
         .salvo-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
         .salvo-btn { padding: 10px; border: 1px solid #4a3535; border-radius: 6px; background: #2d1f24; color: #ffb3b8; font-weight: bold; cursor: pointer; font-size: 12px; }
         .salvo-btn:hover { background: #e63946; color: #fff; }
-        /* Connection Lost Overlay */
         #conn-overlay { display: none; position: fixed; inset: 0; background: rgba(10,10,14,0.82); z-index: 9999; align-items: center; justify-content: center; backdrop-filter: blur(3px); }
         #conn-overlay.show { display: flex; }
         .conn-box { background: #1e1e26; border: 2px solid #e63946; border-radius: 10px; padding: 24px 36px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
@@ -78,7 +77,7 @@
 <body>
     <div id="conn-overlay">
         <div class="conn-box">
-            <h3 id="conn-title">Connection Lost</h3>
+            <h3 id="conn-title">Server Connection Lost</h3>
             <p id="conn-sub">Reconnecting to Zimam server every 2s...</p>
         </div>
     </div>
@@ -123,6 +122,9 @@
                 take: "TAKE", query: "Query", salvos: "Salvos", salvo: "Salvo",
                 confirmSalvo: "Fire Salvo", routerTools: "Router Management",
                 destNum: "Dest #", salvoNum: "Salvo #", lockDest: "Lock Dest", unlockDest: "Unlock Dest", fireSalvo: "Fire Salvo",
+                acoControl: "ACO Changeover Control", forcePathA: "Force Path A", forcePathB: "Force Path B",
+                autoMode: "Auto Mode", manualMode: "Manual Mode", snmpProbe: "SNMP OID Probe & Walk",
+                walkEvertz: "Walk Evertz MIB (.6827)", pollNow: "Poll Now",
                 safeModeOn: "SAFE MODE (Monitor-Only)", safeModeOff: "LIVE CONTROL (Armed)",
                 safeBanner: "SAFE MODE ACTIVE — All outgoing control commands are blocked.",
                 confirmDisarm: "Disable Safe Mode and allow LIVE hardware control?",
@@ -155,6 +157,9 @@
                 take: "تنفيذ (TAKE)", query: "استعلام", salvos: "السالفو (Salvos)", salvo: "سالفو",
                 confirmSalvo: "تشغيل السالفو رقم", routerTools: "إدارة الراوتر",
                 destNum: "رقم المخرج", salvoNum: "رقم السالفو", lockDest: "قفل المخرج", unlockDest: "فتح قفل المخرج", fireSalvo: "تشغيل السالفو",
+                acoControl: "التحكم في التحويل التلقائي (ACO)", forcePathA: "تحويل إلى المسار A", forcePathB: "تحويل إلى المسار B",
+                autoMode: "الوضع التلقائي (Auto)", manualMode: "الوضع اليدوي (Manual)", snmpProbe: "فاحص عناوين SNMP",
+                walkEvertz: "فحص شجرة Evertz (.6827)", pollNow: "تحديث القراءات الآن",
                 safeModeOn: "الوضع الآمن (مراقبة فقط)", safeModeOff: "التحكم المباشر (مُفعّل)",
                 safeBanner: "الوضع الآمن مُفعّل — جميع أوامر التحكم الصادرة محظورة.",
                 confirmDisarm: "هل تريد إيقاف الوضع الآمن وتفعيل التحكم المباشر بالأجهزة؟",
@@ -168,7 +173,7 @@
             }
         };
 
-        const defaultPorts = { "HyperDeck": 9993, "FOR-A_FA505": 50011, "Evertz_Quartz": 4000 };
+        const defaultPorts = { "HyperDeck": 9993, "FOR-A_FA505": 50011, "Evertz_Quartz": 4000, "Evertz_SPG_ACO": 161 };
         let lang = localStorage.getItem("zimam_lang") || "en";
         let configs = [];
         let drivers = [];
@@ -184,7 +189,6 @@
         let selectedDst = 1;
         let selectedSrc = 1;
 
-        // Anti-Freeze: Throttled live update queue (100ms)
         let dirtyDevices = new Set();
         let updateScheduled = false;
 
@@ -231,7 +235,6 @@
             applyLanguage();
         }
 
-        // Infinite Reconnect SignalR Builder (retries every 2 seconds forever)
         const conn = (typeof signalR !== "undefined")
             ? new signalR.HubConnectionBuilder()
                 .withUrl("/vsmhub")
@@ -271,7 +274,6 @@
             renderMain();
         });
 
-        // Anti-Freeze: Never call renderMain() directly on high-frequency parameter updates
         conn.on("ParameterUpdated", p => {
             stateMap[`${p.deviceId}:${p.paramId}`] = p;
             dirtyDevices.add(p.deviceId);
@@ -286,7 +288,6 @@
             const changed = Array.from(dirtyDevices);
             dirtyDevices.clear();
 
-            // 1. Update sidebar health dots without rebuilding sidebar HTML
             changed.forEach(devId => {
                 const dot = document.getElementById(`dot-${devId}`);
                 if (dot) dot.className = `dot ${getDeviceAlarmClass(devId)}`;
@@ -303,7 +304,6 @@
             const dev = configs.find(c => c.deviceId === currentView);
             if (!dev) return;
 
-            // 2. Update device header online/offline badge
             const hdr = document.getElementById("dev-conn-badge");
             if (hdr) {
                 const isOnline = getVal(dev.deviceId, "CONNECTION") === "ONLINE";
@@ -311,7 +311,6 @@
                 hdr.style.color = isOnline ? "#2a9d8f" : "#e63946";
             }
 
-            // 3. Targeted DOM updates per active pillar
             if (currentPillar === "control") {
                 if (dev.driverType === "HyperDeck") {
                     const st = getVal(dev.deviceId, "STATUS", "--");
@@ -338,6 +337,12 @@
                     document.getElementById(`src-btn-${liveSrc}`)?.classList.add("src-live");
                     const ro = document.getElementById("xy-readout");
                     if (ro) ro.innerHTML = quartzReadout(dev.deviceId, cfg, lv);
+                } else if (dev.driverType === "Evertz_SPG_ACO") {
+                    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+                    setTxt("aco-ch", getVal(dev.deviceId, "ACO_ACTIVE_CH", "--"));
+                    setTxt("aco-mode", getVal(dev.deviceId, "ACO_MODE", "--"));
+                    setTxt("aco-gen", getVal(dev.deviceId, "GENLOCK_STATE", "--"));
+                    setTxt("aco-gps", getVal(dev.deviceId, "GPS_LOCK", "--"));
                 }
             } else if (currentPillar === "monitor") {
                 const body = document.getElementById("pillar-body");
@@ -394,29 +399,34 @@
 
         function renderMain() {
             const area = document.getElementById("main-area");
-            if (currentView === "manager") { renderDeviceManager(area); return; }
-            const dev = configs.find(c => c.deviceId === currentView);
-            if (!dev) return;
+            if (!area) return;
+            try {
+                if (currentView === "manager") { renderDeviceManager(area); return; }
+                const dev = configs.find(c => c.deviceId === currentView);
+                if (!dev) { currentView = "manager"; renderSidebar(); renderDeviceManager(area); return; }
 
-            const isOnline = getVal(dev.deviceId, "CONNECTION") === "ONLINE";
-            area.innerHTML = `
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-                    <h2 style="margin:0;">${dev.deviceId} <span style="font-size:13px; color:#888;" dir="ltr">(${dev.driverType} — ${dev.ipAddress}:${dev.port})</span></h2>
-                    <span id="dev-conn-badge" style="font-weight:bold; color:${isOnline ? '#2a9d8f' : '#e63946'}">${isOnline ? tr("online") : tr("offline")}</span>
-                </div>
-                <div class="tabs">
-                    <button class="tab-btn ${currentPillar === 'control' ? 'active' : ''}" onclick="selectPillar('control')">${tr("control")}</button>
-                    <button class="tab-btn ${currentPillar === 'monitor' ? 'active' : ''}" onclick="selectPillar('monitor')">${tr("monitor")}</button>
-                    <button class="tab-btn ${currentPillar === 'management' ? 'active' : ''}" onclick="selectPillar('management')">${tr("management")}</button>
-                </div>
-                ${safeMode ? `<div class="safe-banner">${tr("safeBanner")}</div>` : ""}
-                <div id="pillar-body"></div>
-            `;
+                const isOnline = getVal(dev.deviceId, "CONNECTION") === "ONLINE";
+                area.innerHTML = `
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                        <h2 style="margin:0;">${dev.deviceId} <span style="font-size:13px; color:#888;" dir="ltr">(${dev.driverType} — ${dev.ipAddress}:${dev.port})</span></h2>
+                        <span id="dev-conn-badge" style="font-weight:bold; color:${isOnline ? '#2a9d8f' : '#e63946'}">${isOnline ? tr("online") : tr("offline")}</span>
+                    </div>
+                    <div class="tabs">
+                        <button class="tab-btn ${currentPillar === 'control' ? 'active' : ''}" onclick="selectPillar('control')">${tr("control")}</button>
+                        <button class="tab-btn ${currentPillar === 'monitor' ? 'active' : ''}" onclick="selectPillar('monitor')">${tr("monitor")}</button>
+                        <button class="tab-btn ${currentPillar === 'management' ? 'active' : ''}" onclick="selectPillar('management')">${tr("management")}</button>
+                    </div>
+                    ${safeMode ? `<div class="safe-banner">${tr("safeBanner")}</div>` : ""}
+                    <div id="pillar-body"></div>
+                `;
 
-            const body = document.getElementById("pillar-body");
-            if (currentPillar === "control") renderControlPillar(body, dev);
-            else if (currentPillar === "monitor") renderMonitorPillar(body, dev);
-            else renderManagementPillar(body, dev);
+                const body = document.getElementById("pillar-body");
+                if (currentPillar === "control") renderControlPillar(body, dev);
+                else if (currentPillar === "monitor") renderMonitorPillar(body, dev);
+                else renderManagementPillar(body, dev);
+            } catch (err) {
+                area.innerHTML = `<div class="card"><h4 style="color:#ff6b6b; margin-top:0;">UI Render Error</h4><pre style="color:#ccc; white-space:pre-wrap; font-size:12px;">${err.message}</pre><button class="btn btn-primary" onclick="currentView='manager';renderMain()">Open Device Manager</button></div>`;
+            }
         }
 
         function renderControlPillar(body, dev) {
@@ -460,6 +470,27 @@
                     </div>`;
             } else if (dev.driverType === "Evertz_Quartz") {
                 renderQuartzControl(body, dev);
+            } else if (dev.driverType === "Evertz_SPG_ACO") {
+                const activeCh = getVal(dev.deviceId, "ACO_ACTIVE_CH", "--");
+                const mode = getVal(dev.deviceId, "ACO_MODE", "--");
+                const genlock = getVal(dev.deviceId, "GENLOCK_STATE", "--");
+                const gps = getVal(dev.deviceId, "GPS_LOCK", "--");
+                body.innerHTML = `
+                    <div class="card">
+                        <h4 style="margin-top:0; color:#00f5d4;">${tr("acoControl")}</h4>
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; background:#121216; padding:12px; border-radius:8px; margin-bottom:16px; font-size:13px;">
+                            <div>ACTIVE PATH: <b id="aco-ch" style="color:#00f5d4;">${esc(activeCh)}</b></div>
+                            <div>MODE: <b id="aco-mode">${esc(mode)}</b></div>
+                            <div>GENLOCK: <b id="aco-gen">${esc(genlock)}</b></div>
+                            <div>GPS / PTP: <b id="aco-gps">${esc(gps)}</b></div>
+                        </div>
+                        <div class="grid" style="grid-template-columns:1fr 1fr;">
+                            <button class="btn ${activeCh.includes('A') ? 'play-active' : ''}" onclick="send('${dev.deviceId}','ACO_SELECT','1')">${tr("forcePathA")}</button>
+                            <button class="btn ${activeCh.includes('B') ? 'rec-active' : ''}" onclick="send('${dev.deviceId}','ACO_SELECT','2')">${tr("forcePathB")}</button>
+                            <button class="btn ${mode === 'AUTO' ? 'btn-primary' : ''}" onclick="send('${dev.deviceId}','ACO_MODE','1')">${tr("autoMode")}</button>
+                            <button class="btn ${mode === 'MANUAL' ? 'stop-active' : ''}" onclick="send('${dev.deviceId}','ACO_MODE','2')">${tr("manualMode")}</button>
+                        </div>
+                    </div>`;
             }
         }
 
@@ -645,17 +676,29 @@
                         <button class="btn" onclick="runMgmt('${dev.deviceId}','RECALL_PRESET',{preset:'1'})">${tr("recallPreset")}</button>
                     ` : ''}
                     ${dev.driverType === "Evertz_Quartz" ? renderQuartzManagement(dev) : ''}
+                    ${dev.driverType === "Evertz_SPG_ACO" ? `
+                        <hr style="border-color:#2c2c38; margin:16px 0;">
+                        <h4 style="margin:0 0 10px 0;">${tr("snmpProbe")}</h4>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                            <input id="snmp-oid" value="1.3.6.1.4.1.6827" dir="ltr" style="flex:1; background:#121216; border:1px solid #3a3a4a; color:#fff; padding:8px; border-radius:5px;">
+                            <button class="btn" onclick="runMgmt('${dev.deviceId}','SNMP_GET',{oid:document.getElementById('snmp-oid').value})">GET OID</button>
+                            <button class="btn btn-primary" onclick="walkSnmp('${dev.deviceId}')">${tr("walkEvertz")}</button>
+                            <button class="btn" onclick="runMgmt('${dev.deviceId}','POLL_NOW',{})">${tr("pollNow")}</button>
+                        </div>
+                        <div id="snmp-walk-list" style="font-family:Consolas,monospace; font-size:12px; color:#ccc; max-height:180px; overflow-y:auto;"></div>
+                    ` : ''}
                     <div id="mgmt-log" class="log-box">${tr("ready")}</div>
                 </div>`;
         }
 
         function renderDeviceManager(area) {
+            const drvList = (drivers && drivers.length) ? drivers : ["HyperDeck", "FOR-A_FA505", "Evertz_Quartz", "Evertz_SPG_ACO"];
             area.innerHTML = `
                 <h2 style="margin-top:0;">${tr("deviceManager")}</h2>
                 <div class="form-row">
                     <div class="field"><label>${tr("deviceId")}</label><input id="dev-id" dir="ltr" placeholder="ROUTER_01"></div>
                     <div class="field"><label>${tr("driverPlugin")}</label>
-                        <select id="dev-driver" onchange="autoFillPort()">${drivers.map(d => `<option value="${d}">${d}</option>`).join('')}</select>
+                        <select id="dev-driver" onchange="autoFillPort()">${drvList.map(d => `<option value="${d}">${d}</option>`).join('')}</select>
                     </div>
                     <div class="field"><label>${tr("ipAddress")}</label><input id="dev-ip" dir="ltr" placeholder="192.168.1.50"></div>
                     <div class="field"><label>${tr("port")}</label><input id="dev-port" dir="ltr" type="number" value="9993" style="min-width:90px;"></div>
@@ -794,6 +837,16 @@
             const res = await conn.invoke("ExecuteManagement", dev, action, args);
             const log = document.getElementById("mgmt-log");
             if (log) log.innerText = `[${res.success ? 'OK' : 'ERR'}] ${res.message}`;
+        }
+
+        async function walkSnmp(devId) {
+            const oid = document.getElementById("snmp-oid")?.value || "1.3.6.1.4.1.6827";
+            const log = document.getElementById("mgmt-log");
+            const box = document.getElementById("snmp-walk-list");
+            if (log) log.innerText = `Walking ${oid}...`;
+            const res = await conn.invoke("ExecuteManagement", devId, "SNMP_WALK", { oid });
+            if (log) log.innerText = `[${res.success ? 'OK' : 'ERR'}] ${res.message}`;
+            if (box && res.data) box.innerHTML = res.data.map(line => `<div dir="ltr" style="padding:3px 0; border-bottom:1px solid #262632;">${line}</div>`).join('');
         }
 
         async function loadFtpClips(devId) {
