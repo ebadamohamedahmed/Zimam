@@ -17,7 +17,8 @@ static class Program
         var builder = WebApplication.CreateBuilder(args);
         builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = null); // Allow large video uploads
         builder.Services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = long.MaxValue);
-        builder.Services.AddSignalR();
+        // .qrs router files are sent as base64 over the hub; SignalR's default 32 KB limit is too small
+        builder.Services.AddSignalR(o => o.MaximumReceiveMessageSize = 8 * 1024 * 1024);
         builder.Services.AddSingleton<StateEngine>();
 
         var app = builder.Build();
