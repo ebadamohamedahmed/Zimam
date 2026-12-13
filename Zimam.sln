@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Zimam.Driver.ForaFA505", "Z
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Zimam.Driver.EvertzQuartz", "Zimam.Driver.EvertzQuartz\Zimam.Driver.EvertzQuartz.csproj", "{6AFCD761-0E4B-4692-B92D-DE8811715368}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Zimam.Driver.EvertzSyncAco", "Zimam.Driver.EvertzSyncAco\Zimam.Driver.EvertzSyncAco.csproj", "{B95DCAE9-555F-4052-9551-E16DA706DB66}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -83,6 +85,18 @@ Global
 		{6AFCD761-0E4B-4692-B92D-DE8811715368}.Release|x64.Build.0 = Release|Any CPU
 		{6AFCD761-0E4B-4692-B92D-DE8811715368}.Release|x86.ActiveCfg = Release|Any CPU
 		{6AFCD761-0E4B-4692-B92D-DE8811715368}.Release|x86.Build.0 = Release|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Debug|x64.Build.0 = Debug|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Debug|x86.Build.0 = Debug|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Release|x64.ActiveCfg = Release|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Release|x64.Build.0 = Release|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Release|x86.ActiveCfg = Release|Any CPU
+		{B95DCAE9-555F-4052-9551-E16DA706DB66}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
