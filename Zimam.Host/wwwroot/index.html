@@ -126,7 +126,13 @@
                 safeModeOn: "SAFE MODE (Monitor-Only)", safeModeOff: "LIVE CONTROL (Armed)",
                 safeBanner: "SAFE MODE ACTIVE — All outgoing control commands are blocked.",
                 confirmDisarm: "Disable Safe Mode and allow LIVE hardware control?",
-                connLostTitle: "Server Connection Lost", connLostSub: "Reconnecting to Zimam server every 2s..."
+                connLostTitle: "Server Connection Lost", connLostSub: "Reconnecting to Zimam server every 2s...",
+                all: "ALL", queryAll: "Query All", routerConfig: "Router Configuration", layout: "Layout",
+                levelLetters: "Level letters", levelNames: "Level names (V=HD-SDI; A=AES)", saveLayout: "Save Layout",
+                importQrs: "Import WinSetup .qrs", readNames: "Read Names from Router", exportCfg: "Export JSON",
+                namesTable: "Source / Destination Names", namesHint: "Names are stored in Zimam only (quartz_<device>.json). Editing them never changes the router.",
+                importedFrom: "Imported from", confirmTake: "Route", confirmLayout: "Change router layout? Tally will be re-queried.",
+                srcRange: "Sources", dstRange: "Destinations", selectQrs: "Select a .qrs file first."
             },
             ar: {
                 brand: "زمام", toggle: "EN", devices: "الأجهزة", system: "النظام",
@@ -152,7 +158,13 @@
                 safeModeOn: "الوضع الآمن (مراقبة فقط)", safeModeOff: "التحكم المباشر (مُفعّل)",
                 safeBanner: "الوضع الآمن مُفعّل — جميع أوامر التحكم الصادرة محظورة.",
                 confirmDisarm: "هل تريد إيقاف الوضع الآمن وتفعيل التحكم المباشر بالأجهزة؟",
-                connLostTitle: "انقطع الاتصال بسيرفر زمام", connLostSub: "جاري إعادة الاتصال تلقائياً كل ثانيتين..."
+                connLostTitle: "انقطع الاتصال بسيرفر زمام", connLostSub: "جاري إعادة الاتصال تلقائياً كل ثانيتين...",
+                all: "الكل", queryAll: "استعلام الكل", routerConfig: "إعداد الراوتر", layout: "المقاس والمستويات",
+                levelLetters: "حروف المستويات", levelNames: "أسماء المستويات (V=HD-SDI; A=AES)", saveLayout: "حفظ الإعداد",
+                importQrs: "استيراد ملف WinSetup ‏.qrs", readNames: "قراءة الأسماء من الراوتر", exportCfg: "تصدير JSON",
+                namesTable: "أسماء المداخل والمخارج", namesHint: "الأسماء تُحفظ في زمام فقط (quartz_<device>.json) ولا يغيّر تعديلها شيئاً في الراوتر.",
+                importedFrom: "مستورد من", confirmTake: "توجيه", confirmLayout: "تغيير مقاس الراوتر؟ سيُعاد الاستعلام عن حالة المخارج.",
+                srcRange: "المداخل", dstRange: "المخارج", selectQrs: "يرجى اختيار ملف .qrs أولاً."
             }
         };
 
@@ -166,7 +178,9 @@
         let selectedFaCh = "CH1";
         let safeMode = true;
         let routerLevel = "V";
-        let routerBank = 0;
+        let routerBank = 0;      // destination bank (16 per bank)
+        let routerSrcBank = 0;   // source bank
+        const lastQuartzCfg = {}; // deviceId -> last CONFIG json rendered
         let selectedDst = 1;
         let selectedSrc = 1;
 
@@ -310,14 +324,20 @@
                     document.getElementById("hd-btn-rec")?.classList.toggle("rec-active", st === "RECORD");
                     document.getElementById("hd-btn-stop")?.classList.toggle("stop-active", st === "STOPPED" || st === "PREVIEW");
                 } else if (dev.driverType === "Evertz_Quartz") {
+                    // Names or layout changed → full re-render; otherwise patch tally text only
+                    if (getVal(dev.deviceId, "CONFIG", "{}") !== lastQuartzCfg[dev.deviceId]) { renderMain(); return; }
+                    const cfg = quartzCfg(dev.deviceId), lv = qLevel(cfg);
                     const start = routerBank * 16 + 1;
-                    for (let n = start; n < start + 16; n++) {
+                    for (let n = start; n < start + 16 && n <= cfg.Destinations; n++) {
                         const sub = document.getElementById(`dst-sub-${n}`);
-                        if (sub) sub.innerText = "S:" + getVal(dev.deviceId, `DEST_${n}_${routerLevel}`, getVal(dev.deviceId, `DEST_${n}_V`, "-"));
+                        const cur = qTally(dev.deviceId, n, lv);
+                        if (sub) sub.innerText = cur === "-" ? "-" : qSrcName(cfg, +cur);
                     }
-                    const liveSrc = getVal(dev.deviceId, `DEST_${selectedDst}_${routerLevel}`, getVal(dev.deviceId, `DEST_${selectedDst}_V`, "--"));
+                    const liveSrc = qTally(dev.deviceId, selectedDst, lv);
+                    document.querySelectorAll(".xy-btn.src-live").forEach(b => b.classList.remove("src-live"));
+                    document.getElementById(`src-btn-${liveSrc}`)?.classList.add("src-live");
                     const ro = document.getElementById("xy-readout");
-                    if (ro) ro.innerHTML = `DST ${selectedDst} [LIVE: ${liveSrc}] &larr; SRC ${selectedSrc} (${routerLevel})`;
+                    if (ro) ro.innerHTML = quartzReadout(dev.deviceId, cfg, lv);
                 }
             } else if (currentPillar === "monitor") {
                 const body = document.getElementById("pillar-body");
@@ -345,6 +365,32 @@
         function selectView(view) { currentView = view; renderSidebar(); renderMain(); }
         function selectPillar(p) { currentPillar = p; renderMain(); }
         function getVal(dev, param, fallback = "--") { return stateMap[`${dev}:${param}`]?.value ?? fallback; }
+
+        // Escape anything that came from a device, a file or a user before it goes into innerHTML
+        function esc(v) {
+            return String(v ?? "").replace(/[&<>"'`]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" }[c]));
+        }
+        // Safe for use inside a single-quoted JS string inside an HTML attribute
+        function jsq(v) { return esc(String(v ?? "").replace(/\\/g, "\\\\").replace(/'/g, "\\'")); }
+
+        // ── Quartz helpers ──
+        function quartzCfg(devId) {
+            try {
+                const c = JSON.parse(getVal(devId, "CONFIG", "{}"));
+                c.Sources = c.Sources || 32; c.Destinations = c.Destinations || 32; c.Levels = c.Levels || "V";
+                c.SourceNames = c.SourceNames || []; c.DestinationNames = c.DestinationNames || []; c.LevelNames = c.LevelNames || {};
+                return c;
+            } catch { return { Sources: 32, Destinations: 32, Levels: "V", SourceNames: [], DestinationNames: [], LevelNames: {} }; }
+        }
+        function qSrcName(cfg, n) { return cfg.SourceNames[n - 1] || `SRC ${n}`; }
+        function qDstName(cfg, n) { return cfg.DestinationNames[n - 1] || `DST ${n}`; }
+        function qLevel(cfg) {
+            // keep the selected level only if every letter still exists on this router
+            if (!routerLevel || [...routerLevel].some(l => !cfg.Levels.includes(l))) routerLevel = cfg.Levels[0];
+            return routerLevel;
+        }
+        function qTally(devId, n, lv) { return getVal(devId, `DEST_${n}_${lv[0]}`, "-"); }
+        function qBank(bank, size) { const max = Math.max(0, Math.ceil(size / 16) - 1); return Math.min(bank, max); }
 
         function renderMain() {
             const area = document.getElementById("main-area");
@@ -413,67 +459,140 @@
                         `).join('')}
                     </div>`;
             } else if (dev.driverType === "Evertz_Quartz") {
-                const start = routerBank * 16 + 1;
-                const nums = Array.from({ length: 16 }, (_, i) => start + i);
-                const liveSrc = getVal(dev.deviceId, `DEST_${selectedDst}_${routerLevel}`, getVal(dev.deviceId, `DEST_${selectedDst}_V`, "--"));
-
-                body.innerHTML = `
-                    <div class="card-wide">
-                        <div class="xy-bar">
-                            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                                <span style="font-size:12px; color:#888;">${tr("level")}:</span>
-                                ${["V", "A", "VA"].map(lv =>
-                                    `<button class="btn ${routerLevel === lv ? 'btn-primary' : ''}" style="padding:7px 12px;" onclick="routerLevel='${lv}';renderMain()">${lv}</button>`
-                                ).join('')}
-                                <span style="font-size:12px; color:#888; margin-inline-start:10px;">${tr("range")}:</span>
-                                <button class="btn ${routerBank === 0 ? 'btn-primary' : ''}" style="padding:7px 12px;" onclick="routerBank=0;renderMain()">1–16</button>
-                                <button class="btn ${routerBank === 1 ? 'btn-primary' : ''}" style="padding:7px 12px;" onclick="routerBank=1;renderMain()">17–32</button>
-                            </div>
-                            <div id="xy-readout" class="xy-readout">
-                                DST ${selectedDst} [LIVE: ${liveSrc}] &larr; SRC ${selectedSrc} (${routerLevel})
-                            </div>
-                            <div style="display:flex; gap:8px;">
-                                <button class="btn" onclick="queryRouterDest('${dev.deviceId}', ${selectedDst})">${tr("query")}</button>
-                                <button class="btn btn-take" onclick="takeRoute('${dev.deviceId}')">${tr("take")}</button>
-                            </div>
-                        </div>
-
-                        <h4 style="margin:0 0 8px 0; color:#00f5d4;">${tr("destinations")}</h4>
-                        <div class="xy-grid">
-                            ${nums.map(n => {
-                                const cur = getVal(dev.deviceId, `DEST_${n}_${routerLevel}`, getVal(dev.deviceId, `DEST_${n}_V`, "-"));
-                                return `<button class="xy-btn ${selectedDst === n ? 'dst-sel' : ''}" onclick="selectRouterDst('${dev.deviceId}', ${n})">
-                                    <span>DST ${n}</span>
-                                    <span id="dst-sub-${n}" class="xy-sub">S:${cur}</span>
-                                </button>`;
-                            }).join('')}
-                        </div>
-
-                        <h4 style="margin:0 0 8px 0; color:#2a9d8f;">${tr("sources")}</h4>
-                        <div class="xy-grid">
-                            ${nums.map(n => {
-                                const isLive = String(liveSrc) === String(n);
-                                return `<button class="xy-btn ${selectedSrc === n ? 'src-sel' : ''} ${isLive ? 'src-live' : ''}" onclick="selectedSrc=${n};renderMain()">
-                                    <span>SRC ${n}</span>
-                                    <span class="xy-sub">${isLive ? 'LIVE' : '&nbsp;'}</span>
-                                </button>`;
-                            }).join('')}
-                        </div>
-
-                        <h4 style="margin:0 0 8px 0; color:#ffb3b8;">${tr("salvos")}</h4>
-                        <div class="salvo-grid">
-                            ${[1, 2, 3, 4, 5, 6, 7, 8].map(s =>
-                                `<button class="salvo-btn" onclick="fireRouterSalvo('${dev.deviceId}', ${s})">${tr("salvo")} ${s}</button>`
-                            ).join('')}
-                        </div>
-                        <div id="router-log" class="log-box">${tr("ready")}</div>
-                    </div>`;
+                renderQuartzControl(body, dev);
             }
+        }
+
+        function renderQuartzControl(body, dev) {
+            const id = dev.deviceId, cfg = quartzCfg(id), lv = qLevel(cfg);
+            lastQuartzCfg[id] = getVal(id, "CONFIG", "{}");
+            routerBank = qBank(routerBank, cfg.Destinations);
+            routerSrcBank = qBank(routerSrcBank, cfg.Sources);
+            if (selectedDst > cfg.Destinations) selectedDst = 1;
+            if (selectedSrc > cfg.Sources) selectedSrc = 1;
+
+            const dStart = routerBank * 16 + 1, sStart = routerSrcBank * 16 + 1;
+            const dNums = Array.from({ length: Math.min(16, cfg.Destinations - dStart + 1) }, (_, i) => dStart + i);
+            const sNums = Array.from({ length: Math.min(16, cfg.Sources - sStart + 1) }, (_, i) => sStart + i);
+            const liveSrc = qTally(id, selectedDst, lv);
+            const levelChoices = [...cfg.Levels].concat(cfg.Levels.length > 1 ? [cfg.Levels] : []);
+            const bankBtns = (size, cur, varName) => Array.from({ length: Math.ceil(size / 16) }, (_, b) =>
+                `<button class="btn ${cur === b ? 'btn-primary' : ''}" style="padding:7px 10px;" onclick="${varName}=${b};renderMain()">${b * 16 + 1}–${Math.min(size, b * 16 + 16)}</button>`).join('');
+
+            body.innerHTML = `
+                <div class="card-wide">
+                    <div class="xy-bar">
+                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                            <span style="font-size:12px; color:#888;">${tr("level")}:</span>
+                            ${levelChoices.map(l => `<button class="btn ${lv === l ? 'btn-primary' : ''}" style="padding:7px 12px;" title="${esc(l.length > 1 ? tr("all") : (cfg.LevelNames[l] || l))}" onclick="routerLevel='${jsq(l)}';renderMain()">${esc(l.length > 1 ? tr("all") + " (" + l + ")" : l + (cfg.LevelNames[l] ? " · " + cfg.LevelNames[l] : ""))}</button>`).join('')}
+                        </div>
+                        <div id="xy-readout" class="xy-readout" dir="ltr">${quartzReadout(id, cfg, lv)}</div>
+                        <div style="display:flex; gap:8px;">
+                            <button class="btn" onclick="queryRouterDest('${jsq(id)}', ${selectedDst})">${tr("query")}</button>
+                            <button class="btn" onclick="runRouterMgmt('${jsq(id)}','QUERY_ALL',{})">${tr("queryAll")}</button>
+                            <button class="btn btn-take" onclick="takeRoute('${jsq(id)}')">${tr("take")}</button>
+                        </div>
+                    </div>
+
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin:0 0 8px 0;">
+                        <h4 style="margin:0; color:#00f5d4;">${tr("destinations")}</h4>
+                        <div style="display:flex; gap:4px; flex-wrap:wrap;">${bankBtns(cfg.Destinations, routerBank, "routerBank")}</div>
+                    </div>
+                    <div class="xy-grid">
+                        ${dNums.map(n => {
+                            const cur = qTally(id, n, lv);
+                            const locked = getVal(id, `LOCK_${n}`, "") === "LOCKED";
+                            return `<button class="xy-btn ${selectedDst === n ? 'dst-sel' : ''}" title="DST ${n}" onclick="selectRouterDst('${jsq(id)}', ${n})">
+                                <span>${locked ? "🔒 " : ""}${esc(qDstName(cfg, n))}</span>
+                                <span id="dst-sub-${n}" class="xy-sub">${esc(cur === "-" ? "-" : qSrcName(cfg, +cur))}</span>
+                            </button>`;
+                        }).join('')}
+                    </div>
+
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin:0 0 8px 0;">
+                        <h4 style="margin:0; color:#2a9d8f;">${tr("sources")}</h4>
+                        <div style="display:flex; gap:4px; flex-wrap:wrap;">${bankBtns(cfg.Sources, routerSrcBank, "routerSrcBank")}</div>
+                    </div>
+                    <div class="xy-grid">
+                        ${sNums.map(n => {
+                            const isLive = String(liveSrc) === String(n);
+                            return `<button id="src-btn-${n}" class="xy-btn ${selectedSrc === n ? 'src-sel' : ''} ${isLive ? 'src-live' : ''}" title="SRC ${n}" onclick="selectedSrc=${n};renderMain()">
+                                <span>${esc(qSrcName(cfg, n))}</span>
+                                <span class="xy-sub">${isLive ? 'LIVE' : n}</span>
+                            </button>`;
+                        }).join('')}
+                    </div>
+
+                    <h4 style="margin:0 0 8px 0; color:#ffb3b8;">${tr("salvos")}</h4>
+                    <div class="salvo-grid">
+                        ${[1, 2, 3, 4, 5, 6, 7, 8].map(s =>
+                            `<button class="salvo-btn" onclick="fireRouterSalvo('${jsq(id)}', ${s})">${tr("salvo")} ${s}</button>`
+                        ).join('')}
+                    </div>
+                    <div id="router-log" class="log-box">${tr("ready")}</div>
+                </div>`;
+        }
+
+        function quartzReadout(id, cfg, lv) {
+            const live = qTally(id, selectedDst, lv);
+            const liveName = live === "-" ? "-" : qSrcName(cfg, +live);
+            return `${esc(qDstName(cfg, selectedDst))} (${selectedDst}) [LIVE: ${esc(liveName)}] &larr; ${esc(qSrcName(cfg, selectedSrc))} (${selectedSrc}) · ${esc(lv)}`;
+        }
+
+        function renderQuartzManagement(dev) {
+            const id = dev.deviceId, cfg = quartzCfg(id);
+            const inp = `background:#121216; border:1px solid #3a3a4a; color:#fff; padding:8px; border-radius:5px;`;
+            const levelNames = [...cfg.Levels].map(l => `${l}=${cfg.LevelNames[l] || ""}`).join("; ");
+            const rows = Math.max(cfg.Sources, cfg.Destinations);
+            return `
+                <hr style="border-color:#2c2c38; margin:16px 0;">
+                <h4 style="margin:0 0 10px 0;">${tr("routerTools")}</h4>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+                    <input id="rtr-dest" type="number" min="1" max="${cfg.Destinations}" value="${selectedDst}" dir="ltr" style="width:80px; ${inp}" placeholder="${tr("destNum")}">
+                    <button class="btn" onclick="runRouterMgmt('${jsq(id)}','QUERY_DEST',{dest:document.getElementById('rtr-dest').value,level:routerLevel})">${tr("query")}</button>
+                    <button class="btn btn-danger" style="padding:10px 14px;" onclick="runRouterMgmt('${jsq(id)}','LOCK',{dest:document.getElementById('rtr-dest').value})">${tr("lockDest")}</button>
+                    <button class="btn" onclick="runRouterMgmt('${jsq(id)}','UNLOCK',{dest:document.getElementById('rtr-dest').value})">${tr("unlockDest")}</button>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <input id="rtr-salvo" type="number" min="1" value="1" dir="ltr" style="width:80px; ${inp}" placeholder="${tr("salvoNum")}">
+                    <button class="btn btn-primary" onclick="fireRouterSalvo('${jsq(id)}', document.getElementById('rtr-salvo').value)">${tr("fireSalvo")}</button>
+                </div>
+
+                <hr style="border-color:#2c2c38; margin:16px 0;">
+                <h4 style="margin:0 0 6px 0;">${tr("routerConfig")}</h4>
+                <p style="color:#888; font-size:12px; margin:0 0 10px 0;">${tr("namesHint")}${cfg.ImportedFrom ? `<br>${tr("importedFrom")}: <span dir="ltr">${esc(cfg.ImportedFrom)}</span>` : ""}</p>
+                <div class="form-row">
+                    <div class="field"><label>${tr("srcRange")}</label><input id="q-src" type="number" min="1" max="1024" dir="ltr" value="${cfg.Sources}" style="width:90px;"></div>
+                    <div class="field"><label>${tr("dstRange")}</label><input id="q-dst" type="number" min="1" max="1024" dir="ltr" value="${cfg.Destinations}" style="width:90px;"></div>
+                    <div class="field"><label>${tr("levelLetters")}</label><input id="q-lv" dir="ltr" value="${esc(cfg.Levels)}" style="width:90px;"></div>
+                    <div class="field"><label>${tr("levelNames")}</label><input id="q-lvn" dir="ltr" value="${esc(levelNames)}" style="min-width:200px;"></div>
+                    <button class="btn btn-primary" onclick="saveQuartzLayout('${jsq(id)}')">${tr("saveLayout")}</button>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
+                    <input type="file" id="q-qrs" accept=".qrs" style="color:#aaa; font-size:12px;">
+                    <button class="btn" onclick="importQrs('${jsq(id)}')">${tr("importQrs")}</button>
+                    <button class="btn" onclick="runRouterMgmt('${jsq(id)}','READ_NAMES',{})">${tr("readNames")}</button>
+                    <button class="btn" onclick="exportQuartzCfg('${jsq(id)}')">${tr("exportCfg")}</button>
+                </div>
+
+                <h4 style="margin:0 0 8px 0;">${tr("namesTable")}</h4>
+                <div style="max-height:420px; overflow:auto; border:1px solid #2c2c38; border-radius:6px;">
+                    <table>
+                        <thead><tr><th>#</th><th>${tr("srcRange")}</th><th>${tr("dstRange")}</th></tr></thead>
+                        <tbody>
+                            ${Array.from({ length: rows }, (_, i) => i + 1).map(n => `<tr>
+                                <td dir="ltr">${n}</td>
+                                <td>${n <= cfg.Sources ? `<input dir="ltr" maxlength="32" value="${esc(cfg.SourceNames[n - 1] || "")}" style="width:100%; ${inp}" onchange="renameQuartz('${jsq(id)}','source',${n},this.value)">` : ""}</td>
+                                <td>${n <= cfg.Destinations ? `<input dir="ltr" maxlength="32" value="${esc(cfg.DestinationNames[n - 1] || "")}" style="width:100%; ${inp}" onchange="renameQuartz('${jsq(id)}','destination',${n},this.value)">` : ""}</td>
+                            </tr>`).join('')}
+                        </tbody>
+                    </table>
+                </div>`;
         }
 
         function renderMonitorPillar(body, dev) {
             const rows = Object.values(stateMap)
-                .filter(p => p.deviceId === dev.deviceId)
+                .filter(p => p.deviceId === dev.deviceId && p.paramId !== "CONFIG")
                 .sort((a, b) => b.alarm - a.alarm);
             const alarms = tr("alarms");
             body.innerHTML = `
@@ -481,7 +600,7 @@
                     <thead><tr><th>${tr("param")}</th><th>${tr("value")}</th><th>${tr("alarm")}</th><th>${tr("updated")}</th></tr></thead>
                     <tbody>
                         ${rows.map(r => `<tr class="alarm-${r.alarm}">
-                            <td>${r.paramId}</td><td><b>${r.value}</b></td><td>${alarms[r.alarm] || alarms[0]}</td>
+                            <td>${esc(r.paramId)}</td><td dir="ltr"><b>${esc(r.value)}</b></td><td>${alarms[r.alarm] || alarms[0]}</td>
                             <td dir="ltr">${new Date(r.lastUpdated).toLocaleTimeString()}</td>
                         </tr>`).join('')}
                     </tbody>
@@ -525,20 +644,7 @@
                         <hr style="border-color:#2c2c38; margin:16px 0;">
                         <button class="btn" onclick="runMgmt('${dev.deviceId}','RECALL_PRESET',{preset:'1'})">${tr("recallPreset")}</button>
                     ` : ''}
-                    ${dev.driverType === "Evertz_Quartz" ? `
-                        <hr style="border-color:#2c2c38; margin:16px 0;">
-                        <h4 style="margin:0 0 10px 0;">${tr("routerTools")}</h4>
-                        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
-                            <input id="rtr-dest" type="number" min="1" value="1" dir="ltr" style="width:80px; background:#121216; border:1px solid #3a3a4a; color:#fff; padding:8px; border-radius:5px;" placeholder="${tr("destNum")}">
-                            <button class="btn" onclick="runMgmt('${dev.deviceId}','QUERY_DEST',{dest:document.getElementById('rtr-dest').value,level:routerLevel})">${tr("query")}</button>
-                            <button class="btn btn-danger" style="padding:10px 14px;" onclick="runMgmt('${dev.deviceId}','LOCK',{dest:document.getElementById('rtr-dest').value})">${tr("lockDest")}</button>
-                            <button class="btn" onclick="runMgmt('${dev.deviceId}','UNLOCK',{dest:document.getElementById('rtr-dest').value})">${tr("unlockDest")}</button>
-                        </div>
-                        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                            <input id="rtr-salvo" type="number" min="1" value="1" dir="ltr" style="width:80px; background:#121216; border:1px solid #3a3a4a; color:#fff; padding:8px; border-radius:5px;" placeholder="${tr("salvoNum")}">
-                            <button class="btn btn-primary" onclick="runMgmt('${dev.deviceId}','SALVO',{salvo:document.getElementById('rtr-salvo').value})">${tr("fireSalvo")}</button>
-                        </div>
-                    ` : ''}
+                    ${dev.driverType === "Evertz_Quartz" ? renderQuartzManagement(dev) : ''}
                     <div id="mgmt-log" class="log-box">${tr("ready")}</div>
                 </div>`;
         }
@@ -610,24 +716,78 @@
             await queryRouterDest(devId, dst);
         }
 
+        function routerLog(res) {
+            const msg = `[${res?.success ? 'OK' : 'ERR'}] ${res?.message ?? ''}`;
+            ["router-log", "mgmt-log"].forEach(i => { const el = document.getElementById(i); if (el) el.innerText = msg; });
+        }
+
+        async function runRouterMgmt(devId, action, args) {
+            routerLog(await conn.invoke("ExecuteManagement", devId, action, args));
+        }
+
         async function queryRouterDest(devId, dst) {
-            const res = await conn.invoke("ExecuteManagement", devId, "QUERY_DEST", { dest: String(dst), level: routerLevel });
-            const log = document.getElementById("router-log");
-            if (log) log.innerText = `[${res.success ? 'OK' : 'ERR'}] ${res.message}`;
+            await runRouterMgmt(devId, "QUERY_DEST", { dest: String(dst), level: routerLevel });
         }
 
         async function takeRoute(devId) {
-            const val = `${routerLevel}:${selectedDst},${selectedSrc}`;
-            await conn.invoke("SetValue", devId, "ROUTE", val);
-            const log = document.getElementById("router-log");
-            if (log) log.innerText = safeMode ? "[BLOCKED] Safe Mode Active" : `[TAKE] .S${routerLevel}${selectedDst},${selectedSrc}`;
+            const cfg = quartzCfg(devId), lv = qLevel(cfg);
+            const label = `${qSrcName(cfg, selectedSrc)} → ${qDstName(cfg, selectedDst)} (${lv})`;
+            if (safeMode) { routerLog({ success: false, message: "[BLOCKED] Safe Mode Active — " + label }); return; }
+            // Every TAKE on a live router needs a deliberate confirm (shows names, not just numbers)
+            if (!confirm(`${tr("confirmTake")}: ${label}?`)) return;
+            await conn.invoke("SetValue", devId, "ROUTE", `${lv}:${selectedDst},${selectedSrc}`);
+            routerLog({ success: true, message: `[TAKE] .S${lv}${selectedDst},${selectedSrc} — ${label}` });
         }
 
         async function fireRouterSalvo(devId, salvo) {
             if (!confirm(`${tr("confirmSalvo")} ${salvo}?`)) return;
-            const res = await conn.invoke("ExecuteManagement", devId, "SALVO", { salvo: String(salvo) });
-            const log = document.getElementById("router-log");
-            if (log) log.innerText = `[${res.success ? 'OK' : 'ERR'}] ${res.message}`;
+            await runRouterMgmt(devId, "SALVO", { salvo: String(salvo) });
+        }
+
+        async function saveQuartzLayout(devId) {
+            if (!confirm(tr("confirmLayout"))) return;
+            const args = {
+                sources: document.getElementById("q-src").value,
+                destinations: document.getElementById("q-dst").value,
+                levels: document.getElementById("q-lv").value
+            };
+            document.getElementById("q-lvn").value.split(/[;,]/).forEach(pair => {
+                const [k, ...v] = pair.split("=");
+                if (k && k.trim()) args[`levelName_${k.trim().toUpperCase()}`] = v.join("=").trim();
+            });
+            const res = await conn.invoke("ExecuteManagement", devId, "SET_LAYOUT", args);
+            routerLog(res);
+            if (res.success) renderMain();
+        }
+
+        async function renameQuartz(devId, kind, index, name) {
+            routerLog(await conn.invoke("ExecuteManagement", devId, "SET_NAME", { kind, index: String(index), name }));
+        }
+
+        function importQrs(devId) {
+            const f = document.getElementById("q-qrs")?.files?.[0];
+            if (!f) return alert(tr("selectQrs"));
+            const reader = new FileReader();
+            reader.onload = async () => {
+                const bytes = new Uint8Array(reader.result);
+                let bin = "";
+                for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+                const res = await conn.invoke("ExecuteManagement", devId, "IMPORT_QRS", { fileName: f.name, data: btoa(bin) });
+                routerLog(res);
+                if (res.success) renderMain();
+            };
+            reader.readAsArrayBuffer(f);
+        }
+
+        async function exportQuartzCfg(devId) {
+            const res = await conn.invoke("ExecuteManagement", devId, "EXPORT_CONFIG", {});
+            if (!res.success) return routerLog(res);
+            const blob = new Blob([JSON.stringify(JSON.parse(res.data), null, 2)], { type: "application/json" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = `quartz_${devId}.json`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
         }
 
         async function runMgmt(dev, action, args) {
@@ -650,11 +810,11 @@
             }
             box.innerHTML = `<table><thead><tr><th>${tr("clipCol")}</th><th>${tr("actions")}</th></tr></thead><tbody>` +
                 res.data.map(f => `<tr>
-                    <td dir="ltr">${f}</td>
+                    <td dir="ltr">${esc(f)}</td>
                     <td>
-                        <button class="btn btn-edit" onclick="renameFtpClip('${devId}','${slot}','${f.replace(/'/g, "\\'")}')">${tr("rename")}</button>
+                        <button class="btn btn-edit" onclick="renameFtpClip('${jsq(devId)}','${jsq(slot)}','${jsq(f)}')">${tr("rename")}</button>
                         <a class="btn btn-primary" style="text-decoration:none; padding:6px 12px; font-size:12px;"
-                           href="/api/hyperdeck/${encodeURIComponent(devId)}/download?slot=${slot}&file=${encodeURIComponent(f)}">${tr("download")}</a>
+                           href="/api/hyperdeck/${encodeURIComponent(devId)}/download?slot=${encodeURIComponent(slot)}&file=${encodeURIComponent(f)}">${tr("download")}</a>
                     </td>
                 </tr>`).join('') + `</tbody></table>`;
         }

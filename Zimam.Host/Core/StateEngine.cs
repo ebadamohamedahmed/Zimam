@@ -13,9 +13,13 @@ public class StateEngine
     private readonly ConcurrentDictionary<string, DeviceConfig> _configs = new();
     private readonly object _logLock = new();
     private readonly string _auditLogPath = Path.Combine(AppContext.BaseDirectory, "tx_audit.log");
+    // Management actions allowed while Safe Mode is on: read-only queries, and edits of
+    // Zimam's own local configuration files that never send anything to the hardware.
     private static readonly HashSet<string> ReadOnlyMgmtActions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "REFRESH_INFO", "FTP_LIST", "QUERY_DEST"
+        "REFRESH_INFO", "FTP_LIST",
+        "QUERY_DEST", "QUERY_ALL", "READ_NAMES", "GET_CONFIG", "EXPORT_CONFIG",
+        "SET_LAYOUT", "SET_NAME", "SET_NAMES", "IMPORT_QRS"
     };
 
     private Dictionary<string, Type> _availableDrivers = new();
@@ -142,7 +146,9 @@ public class StateEngine
 
         if (_drivers.TryGetValue(deviceId, out var driver))
         {
-            LogAudit($"MGMT -> {deviceId} | {action} {JsonSerializer.Serialize(args ?? new())}");
+            // Truncate long values (e.g. base64 file uploads) so the audit log stays readable
+            var logArgs = (args ?? new()).ToDictionary(kv => kv.Key, kv => kv.Value is { Length: > 120 } v ? $"<{v.Length} chars>" : kv.Value);
+            LogAudit($"MGMT -> {deviceId} | {action} {JsonSerializer.Serialize(logArgs)}");
             return await driver.ExecuteManagementAsync(action, args ?? new());
         }
         return new ManagementResult(false, $"Device {deviceId} not found.");
